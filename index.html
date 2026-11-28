@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Note Cam Lite Extractor (HXCY NEPAL)</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --border: #2d3a4f;
+      --text: #e7ecf3; --muted: #8b9bb4; --primary: #3b82f6;
+      --success: #10b981; --danger: #ef4444; --warning: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+      min-height: 100vh; padding: 1.5rem;
+    }
+    .app { max-width: 1150px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 1.4rem; }
+    h1 { font-size: 1.6rem; }
+    .subtitle { color: var(--muted); margin-top: 0.3rem; font-size: 0.95rem; }
+
+    .drop-zone {
+      border: 2px dashed var(--border); border-radius: 12px;
+      background: var(--surface); padding: 2rem; text-align: center;
+      margin-bottom: 1.1rem; transition: 0.2s; cursor: pointer;
+    }
+    .drop-zone.dragover { border-color: var(--primary); background: #1e2a3d; }
+    .drop-zone p { color: var(--muted); margin: 0.3rem 0; }
+    .link { color: var(--primary); cursor: pointer; text-decoration: underline; }
+
+    .route-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1rem;
+    }
+    .route-box label {
+      display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 0.4rem;
+    }
+    .route-box input {
+      width: 100%; padding: 0.6rem 0.8rem; border-radius: 8px;
+      border: 1px solid var(--border); background: #0f1419;
+      color: var(--text); font-size: 1rem;
+    }
+    .route-box input:focus { outline: none; border-color: var(--primary); }
+
+    .controls {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1rem 1.2rem; margin-bottom: 1rem;
+    }
+    .progress-bar {
+      height: 8px; background: #243044; border-radius: 99px; overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #3b82f6, #60a5fa);
+      transition: width 0.25s;
+    }
+    .progress-meta {
+      display: flex; justify-content: space-between;
+      font-size: 0.875rem; color: var(--muted); margin-top: 0.4rem;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.9rem; }
+    .btn {
+      border: none; border-radius: 8px; padding: 0.55rem 1.1rem;
+      font-weight: 600; cursor: pointer; color: #fff; font-size: 0.9rem;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.primary { background: var(--primary); }
+    .btn.success { background: var(--success); }
+    .btn.danger { background: var(--danger); }
+    .btn.sm {
+      padding: 0.3rem 0.55rem; font-size: 0.8rem; border-radius: 6px;
+    }
+    .btn.preview {
+      background: #334155; color: var(--text);
+    }
+    .btn.preview:hover { background: #475569; }
+    .btn.save-row {
+      background: var(--success);
+    }
+
+    .stats {
+      display: flex; flex-wrap: wrap; gap: 1.3rem; font-size: 0.9rem;
+      color: var(--muted); margin-bottom: 0.8rem;
+    }
+    .stats strong { color: var(--text); }
+
+    .table-wrap {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; overflow: auto; max-height: 52vh;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    thead { position: sticky; top: 0; background: #243044; z-index: 2; }
+    th, td {
+      padding: 0.55rem 0.7rem; text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .status-success { color: var(--success); font-weight: 600; }
+    .status-partial { color: var(--warning); font-weight: 600; }
+    .status-failed { color: var(--danger); font-weight: 600; }
+    .empty { text-align: center; padding: 2.5rem; color: var(--muted); }
+    footer { text-align: center; margin-top: 1.4rem; font-size: 0.8rem; color: var(--muted); }
+
+    .cell-input {
+      width: 100%; min-width: 90px; max-width: 130px;
+      padding: 0.35rem 0.45rem; border-radius: 6px;
+      border: 1px solid var(--border); background: #0f1419;
+      color: var(--text); font-size: 0.85rem;
+    }
+    .cell-input:focus { outline: none; border-color: var(--primary); }
+    .actions-cell { white-space: nowrap; display: flex; gap: 0.35rem; align-items: center; }
+
+    .modal-overlay {
+      display: none; position: fixed; inset: 0; z-index: 1000;
+      background: rgba(0,0,0,0.75); align-items: center; justify-content: center;
+      padding: 1rem;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; max-width: 92vw; max-height: 90vh;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 0.75rem 1rem; border-bottom: 1px solid var(--border);
+      font-weight: 600; gap: 1rem;
+    }
+    .modal-header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .modal-close {
+      background: transparent; border: none; color: var(--muted);
+      font-size: 1.4rem; cursor: pointer; line-height: 1; padding: 0 0.25rem;
+    }
+    .modal-close:hover { color: var(--text); }
+    .modal-body {
+      padding: 0.75rem; overflow: auto; text-align: center;
+      background: #0a0e14;
+    }
+    .modal-body img {
+      max-width: 100%; max-height: 75vh; object-fit: contain;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Note Cam Lite Extractor</h1>
+      <p class="subtitle">HXCY NEPAL · Route Name + accurate Lat / Long / Date</p>
+    </header>
+
+    <div class="route-box">
+      <label for="routeName">Route Name (applied to all images)</label>
+      <input type="text" id="routeName" placeholder="e.g. Itahari to Birtamod" />
+    </div>
+
+    <div class="drop-zone" id="dropZone">
+      <p><strong>Drag & drop</strong> images here or <span class="link" id="browseLink">browse</span></p>
+      <p style="font-size:0.85rem">Works best with clear Note Cam stamps</p>
+      <input type="file" id="fileInput" accept="image/*" multiple style="display:none" />
+    </div>
+
+    <div class="controls">
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-meta">
+        <span id="progressText">0 / 0</span>
+        <span id="timeText">—</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnStart" class="btn primary" disabled>Start Processing</button>
+        <button id="btnClear" class="btn danger">Clear Saved Results</button>
+        <button id="btnExport" class="btn success" disabled>Download Excel</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <span>Total: <strong id="statTotal">0</strong></span>
+      <span>Success: <strong id="statSuccess">0</strong></span>
+      <span>Partial: <strong id="statPartial">0</strong></span>
+      <span>Failed: <strong id="statFailed">0</strong></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Route Name</th>
+            <th>Filename</th>
+            <th>Latitude</th>
+            <th>Longitude</th>
+            <th>Date</th>
+            <th>Status</th>
+            <th>ms</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+      <p class="empty" id="emptyMsg">No results yet. Enter route name, drop images and press Start.</p>
+    </div>
+
+    <footer>Runs 100% in browser · Improved coordinate & date validation</footer>
+  </div>
+
+  <!-- Image Preview Modal -->
+  <div class="modal-overlay" id="previewModal">
+    <div class="modal">
+      <div class="modal-header">
+        <span id="previewTitle">Image Preview</span>
+        <button class="modal-close" id="previewClose" title="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <img id="previewImg" alt="Preview" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "noteCamBrowserResults_v3";
+    let selectedFiles = [];
+    let results = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    let processing = false;
+    let worker = null;
+    const imageUrls = {};
+
+    const $ = id => document.getElementById(id);
+    const dropZone = $("dropZone");
+    const fileInput = $("fileInput");
+    const btnStart = $("btnStart");
+    const btnClear = $("btnClear");
+    const btnExport = $("btnExport");
+    const progressFill = $("progressFill");
+    const progressText = $("progressText");
+    const timeText = $("timeText");
+    const resultsBody = $("resultsBody");
+    const emptyMsg = $("emptyMsg");
+    const routeInput = $("routeName");
+    const previewModal = $("previewModal");
+    const previewImg = $("previewImg");
+    const previewTitle = $("previewTitle");
+    const previewClose = $("previewClose");
+
+    function save() {
+      const toStore = results.map(r => ({
+        route_name: r.route_name,
+        filename: r.filename,
+        latitude: r.latitude,
+        longitude: r.longitude,
+        date: r.date,
+        status: r.status,
+        elapsed_ms: r.elapsed_ms
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
+    }
+
+    function statusClass(s) {
+      s = (s || "").toLowerCase();
+      if (s.includes("success")) return "status-success";
+      if (s.includes("partial")) return "status-partial";
+      return "status-failed";
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function computeStatus(lat, lon, date) {
+      if (lat && lon && date) return "Success";
+      if (lat || lon || date) return "Partial";
+      return "Failed";
+    }
+
+    function updateStats() {
+      let success = 0, partial = 0, failed = 0;
+      results.forEach(r => {
+        const s = (r.status || "").toLowerCase();
+        if (s.includes("success")) success++;
+        else if (s.includes("partial")) partial++;
+        else failed++;
+      });
+      $("statTotal").textContent = results.length;
+      $("statSuccess").textContent = success;
+      $("statPartial").textContent = partial;
+      $("statFailed").textContent = failed;
+    }
+
+    function renderTable() {
+      resultsBody.innerHTML = "";
+      if (!results.length) {
+        emptyMsg.style.display = "block";
+        btnExport.disabled = true;
+        updateStats();
+        return;
+      }
+      emptyMsg.style.display = "none";
+      btnExport.disabled = false;
+
+      results.forEach((r, i) => {
+        const tr = document.createElement("tr");
+        const hasPreview = !!imageUrls[r.filename];
+        tr.innerHTML = `
+          <td>${i + 1}</td>
+          <td>${escapeHtml(r.route_name)}</td>
+          <td title="${escapeHtml(r.filename)}">${escapeHtml(r.filename)}</td>
+          <td><input class="cell-input" data-field="latitude" data-idx="${i}" value="${escapeHtml(r.latitude || "")}" placeholder="—" /></td>
+          <td><input class="cell-input" data-field="longitude" data-idx="${i}" value="${escapeHtml(r.longitude || "")}" placeholder="—" /></td>
+          <td><input class="cell-input" data-field="date" data-idx="${i}" value="${escapeHtml(r.date || "")}" placeholder="—" /></td>
+          <td class="${statusClass(r.status)}" data-status-idx="${i}">${escapeHtml(r.status)}</td>
+          <td>${r.elapsed_ms ?? ""}</td>
+          <td class="actions-cell">
+            <button class="btn sm preview" data-preview="${i}" title="Preview image" ${hasPreview ? "" : "disabled"}>👁</button>
+            <button class="btn sm save-row" data-save="${i}" title="Save edits">Save</button>
+          </td>`;
+        resultsBody.appendChild(tr);
+      });
+      updateStats();
+    }
+
+    function setProgress(done, total, elapsed) {
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      progressFill.style.width = pct + "%";
+      progressText.textContent = `${done} / ${total}`;
+      if (done > 0 && elapsed > 0) {
+        const avg = elapsed / done;
+        const remain = (total - done) * avg;
+        timeText.textContent = `Elapsed ${(elapsed/1000).toFixed(1)}s · ETA ~${(remain/1000).toFixed(1)}s`;
+      } else {
+        timeText.textContent = "—";
+      }
+    }
+
+    function addFiles(list) {
+      const arr = Array.from(list || []).filter(f => f.type.startsWith("image/"));
+      if (!arr.length) return;
+      selectedFiles = selectedFiles.concat(arr);
+      arr.forEach(f => {
+        if (imageUrls[f.name]) URL.revokeObjectURL(imageUrls[f.name]);
+        imageUrls[f.name] = URL.createObjectURL(f);
+      });
+      btnStart.disabled = selectedFiles.length === 0 || processing;
+      progressText.textContent = `0 / ${selectedFiles.length} selected`;
+    }
+
+    // Drag & drop + click-to-browse
+    ["dragenter", "dragover"].forEach(evt => {
+      dropZone.addEventListener(evt, e => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add("dragover");
+      });
+    });
+    dropZone.addEventListener("dragleave", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone.classList.remove("dragover");
+    });
+    dropZone.addEventListener("drop", e => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files) {
+        addFiles(e.dataTransfer.files);
+      }
+    });
+    dropZone.addEventListener("click", e => {
+      if (e.target.closest("input")) return;
+      fileInput.click();
+    });
+    fileInput.addEventListener("change", () => {
+      addFiles(fileInput.files);
+      fileInput.value = "";
+    });
+
+    // ========== IMPROVED PARSING ==========
+    function parseText(text) {
+      const result = { latitude: null, longitude: null, date: null };
+      if (!text) return result;
+      text = text.replace(/\s+/g, " ");
+
+      let m = text.match(/(?:Lat(?:itude)?|LAT)\s*[:=]?\s*([+-]?\d{1,2}\.\d{4,8})/i);
+      if (m) {
+        const v = parseFloat(m[1]);
+        if (v >= 20 && v <= 30) {
+          result.latitude = v.toFixed(6).replace(/\.?0+$/, "");
+        }
+      }
+
+      m = text.match(/(?:Lon(?:gitude)?|LONG|Lng)\s*[:=]?\s*([+-]?\d{1,3}\.\d{4,8})/i);
+      if (m) {
+        const v = parseFloat(m[1]);
+        if (v >= 80 && v <= 90) {
+          result.longitude = v.toFixed(6).replace(/\.?0+$/, "");
+        }
+      }
+
+      m = text.match(/(?:Date|DATE)\s*[:=]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})/i);
+      if (m) {
+        result.date = m[1];
+      } else {
+        m = text.match(/\b(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{4})\b/);
+        if (m) result.date = m[1];
+      }
+      return result;
+    }
+
+    function hasCore(parsed) {
+      return parsed.latitude && parsed.longitude && parsed.date;
+    }
+
+    const CORNERS = ["bottom-right", "bottom-left", "top-right", "top-left"];
+
+    function getCornerCrop(img, corner, maxDim = 850) {
+      const w = img.width, h = img.height;
+      const cw = Math.floor(w * 0.55);
+      const ch = Math.floor(h * 0.42);
+      let sx = 0, sy = 0;
+      if (corner === "bottom-right") { sx = w - cw; sy = h - ch; }
+      else if (corner === "bottom-left") { sx = 0; sy = h - ch; }
+      else if (corner === "top-right") { sx = w - cw; sy = 0; }
+
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, maxDim / Math.max(cw, ch));
+      canvas.width = Math.max(1, Math.floor(cw * scale));
+      canvas.height = Math.max(1, Math.floor(ch * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    }
+
+    async function processOne(file, routeName) {
+      const start = performance.now();
+      const row = {
+        route_name: routeName,
+        filename: file.name,
+        latitude: null,
+        longitude: null,
+        date: null,
+        status: "Failed",
+        elapsed_ms: 0
+      };
+
+      try {
+        const img = await createImageBitmap(file);
+        let best = { latitude: null, longitude: null, date: null };
+        let bestScore = 0;
+
+        for (const corner of CORNERS) {
+          const crop = getCornerCrop(img, corner);
+          const { data: { text } } = await worker.recognize(crop);
+          const parsed = parseText(text);
+          const score = [parsed.latitude, parsed.longitude, parsed.date].filter(Boolean).length;
+          if (score > bestScore) {
+            best = parsed;
+            bestScore = score;
+          }
+          if (hasCore(parsed)) {
+            best = parsed;
+            break;
+          }
+        }
+
+        row.latitude = best.latitude;
+        row.longitude = best.longitude;
+        row.date = best.date;
+
+        if (hasCore(best)) row.status = "Success";
+        else if (best.latitude || best.longitude || best.date) row.status = "Partial";
+        else row.status = "Failed";
+      } catch (err) {
+        row.status = "Error";
+        console.error(err);
+      }
+
+      row.elapsed_ms = Math.round(performance.now() - start);
+      return row;
+    }
+
+    btnStart.addEventListener("click", async () => {
+      if (!selectedFiles.length || processing) return;
+      const routeName = routeInput.value.trim() || "Unnamed Route";
+      processing = true;
+      btnStart.disabled = true;
+      btnExport.disabled = true;
+
+      if (!worker) {
+        progressText.textContent = "Loading OCR engine (first time)...";
+        worker = await Tesseract.createWorker("eng");
+      }
+
+      const queue = selectedFiles.slice();
+      selectedFiles = [];
+      const total = queue.length;
+      let done = 0;
+      const t0 = performance.now();
+      setProgress(0, total, 0);
+
+      for (const file of queue) {
+        const row = await processOne(file, routeName);
+        results.push(row);
+        save();
+        renderTable();
+        done++;
+        setProgress(done, total, performance.now() - t0);
+      }
+
+      processing = false;
+      btnStart.disabled = selectedFiles.length === 0;
+      btnExport.disabled = results.length === 0;
+      timeText.textContent = `Done in ${((performance.now() - t0)/1000).toFixed(1)}s`;
+    });
+
+    btnClear.addEventListener("click", () => {
+      if (!confirm("Clear all saved results?")) return;
+      results = [];
+      Object.values(imageUrls).forEach(u => URL.revokeObjectURL(u));
+      Object.keys(imageUrls).forEach(k => delete imageUrls[k]);
+      save();
+      renderTable();
+      setProgress(0, 0, 0);
+      progressText.textContent = "0 / 0";
+      timeText.textContent = "—";
+    });
+
+    btnExport.addEventListener("click", () => {
+      if (!results.length) return;
+      const data = results.map((r, i) => ({
+        "#": i + 1,
+        "Route Name": r.route_name,
+        Filename: r.filename,
+        Latitude: r.latitude || "",
+        Longitude: r.longitude || "",
+        Date: r.date || "",
+        Status: r.status,
+        "Elapsed (ms)": r.elapsed_ms
+      }));
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "NoteCam");
+      XLSX.writeFile(wb, `note_cam_${(routeInput.value.trim() || "export").replace(/\s+/g,"_")}_${new Date().toISOString().slice(0,10)}.xlsx`);
+    });
+
+    resultsBody.addEventListener("click", e => {
+      const previewBtn = e.target.closest("[data-preview]");
+      if (previewBtn) {
+        const idx = +previewBtn.dataset.preview;
+        const r = results[idx];
+        if (!r) return;
+        const url = imageUrls[r.filename];
+        if (!url) {
+          alert("Preview not available for this row (image was processed in a previous session). Re-drop the image to enable preview.");
+          return;
+        }
+        previewImg.src = url;
+        previewTitle.textContent = r.filename;
+        previewModal.classList.add("open");
+        return;
+      }
+
+      const saveBtn = e.target.closest("[data-save]");
+      if (saveBtn) {
+        const idx = +saveBtn.dataset.save;
+        const r = results[idx];
+        if (!r) return;
+        const latInput = resultsBody.querySelector(`input[data-field="latitude"][data-idx="${idx}"]`);
+        const lonInput = resultsBody.querySelector(`input[data-field="longitude"][data-idx="${idx}"]`);
+        const dateInput = resultsBody.querySelector(`input[data-field="date"][data-idx="${idx}"]`);
+        r.latitude = (latInput?.value || "").trim() || null;
+        r.longitude = (lonInput?.value || "").trim() || null;
+        r.date = (dateInput?.value || "").trim() || null;
+        r.status = computeStatus(r.latitude, r.longitude, r.date);
+        save();
+        const statusTd = resultsBody.querySelector(`[data-status-idx="${idx}"]`);
+        if (statusTd) {
+          statusTd.textContent = r.status;
+          statusTd.className = statusClass(r.status);
+        }
+        updateStats();
+        saveBtn.textContent = "✓";
+        setTimeout(() => { saveBtn.textContent = "Save"; }, 800);
+      }
+    });
+
+    previewClose.addEventListener("click", () => {
+      previewModal.classList.remove("open");
+      previewImg.src = "";
+    });
+    previewModal.addEventListener("click", e => {
+      if (e.target === previewModal) {
+        previewModal.classList.remove("open");
+        previewImg.src = "";
+      }
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && previewModal.classList.contains("open")) {
+        previewModal.classList.remove("open");
+        previewImg.src = "";
+      }
+    });
+
+    renderTable();
+  </script>
+</body>
+</html>
