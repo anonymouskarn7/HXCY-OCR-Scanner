@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Note Cam Lite Extractor (HXCY NEPAL)</title>
+  <title>Note Cam Lite Extractor (Fixed Parsing)</title>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
@@ -105,6 +105,7 @@
     .empty { text-align: center; padding: 2.5rem; color: var(--muted); }
     footer { text-align: center; margin-top: 1.4rem; font-size: 0.8rem; color: var(--muted); }
 
+    /* Editable inputs in table */
     .cell-input {
       width: 100%; min-width: 90px; max-width: 130px;
       padding: 0.35rem 0.45rem; border-radius: 6px;
@@ -114,6 +115,7 @@
     .cell-input:focus { outline: none; border-color: var(--primary); }
     .actions-cell { white-space: nowrap; display: flex; gap: 0.35rem; align-items: center; }
 
+    /* Modal for image preview */
     .modal-overlay {
       display: none; position: fixed; inset: 0; z-index: 1000;
       background: rgba(0,0,0,0.75); align-items: center; justify-content: center;
@@ -150,7 +152,7 @@
   <div class="app">
     <header>
       <h1>Note Cam Lite Extractor</h1>
-      <p class="subtitle">HXCY NEPAL · Route Name + accurate Lat / Long / Date</p>
+      <p class="subtitle">Fixed parsing · Route Name + accurate Lat / Long / Date</p>
     </header>
 
     <div class="route-box">
@@ -174,6 +176,7 @@
         <button id="btnStart" class="btn primary" disabled>Start Processing</button>
         <button id="btnClear" class="btn danger">Clear Saved Results</button>
         <button id="btnExport" class="btn success" disabled>Download Excel</button>
+        <button id="btnCopy" class="btn primary" disabled style="background:#6366f1">Copy All</button>
       </div>
     </div>
 
@@ -226,6 +229,7 @@
     let results = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
     let processing = false;
     let worker = null;
+    // Map filename → object URL (session only, for preview)
     const imageUrls = {};
 
     const $ = id => document.getElementById(id);
@@ -234,6 +238,7 @@
     const btnStart = $("btnStart");
     const btnClear = $("btnClear");
     const btnExport = $("btnExport");
+    const btnCopy = $("btnCopy");
     const progressFill = $("progressFill");
     const progressText = $("progressText");
     const timeText = $("timeText");
@@ -246,6 +251,7 @@
     const previewClose = $("previewClose");
 
     function save() {
+      // Persist only data fields (no image URLs)
       const toStore = results.map(r => ({
         route_name: r.route_name,
         filename: r.filename,
@@ -296,11 +302,13 @@
       if (!results.length) {
         emptyMsg.style.display = "block";
         btnExport.disabled = true;
+        btnCopy.disabled = true;
         updateStats();
         return;
       }
       emptyMsg.style.display = "none";
       btnExport.disabled = false;
+      btnCopy.disabled = false;
 
       results.forEach((r, i) => {
         const tr = document.createElement("tr");
@@ -340,6 +348,7 @@
       const arr = Array.from(list || []).filter(f => f.type.startsWith("image/"));
       if (!arr.length) return;
       selectedFiles = selectedFiles.concat(arr);
+      // Create object URLs for preview (session only)
       arr.forEach(f => {
         if (imageUrls[f.name]) URL.revokeObjectURL(imageUrls[f.name]);
         imageUrls[f.name] = URL.createObjectURL(f);
@@ -369,6 +378,7 @@
         addFiles(e.dataTransfer.files);
       }
     });
+    // Click anywhere on drop zone (or the browse link) opens file picker
     dropZone.addEventListener("click", e => {
       if (e.target.closest("input")) return;
       fileInput.click();
@@ -378,63 +388,201 @@
       fileInput.value = "";
     });
 
-    // ========== IMPROVED PARSING ==========
+    // ========== ROBUST + FAST PARSING (red-stamp optimized) ==========
     function parseText(text) {
       const result = { latitude: null, longitude: null, date: null };
       if (!text) return result;
-      text = text.replace(/\s+/g, " ");
 
-      let m = text.match(/(?:Lat(?:itude)?|LAT)\s*[:=]?\s*([+-]?\d{1,2}\.\d{4,8})/i);
+      text = text
+        .replace(/[|\[\]]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      // ---- Latitude ----
+      let m = text.match(/(?:latitude|lat)\s*[:=]?\s*([+-]?\d{1,2}\.\d{3,12})/i);
+      if (!m) m = text.match(/\b(2[0-9]\.\d{4,12})\b/);
       if (m) {
         const v = parseFloat(m[1]);
-        if (v >= 20 && v <= 30) {
-          result.latitude = v.toFixed(6).replace(/\.?0+$/, "");
-        }
+        if (v >= 20 && v <= 30) result.latitude = String(v);
       }
 
-      m = text.match(/(?:Lon(?:gitude)?|LONG|Lng)\s*[:=]?\s*([+-]?\d{1,3}\.\d{4,8})/i);
+      // ---- Longitude ----
+      m = text.match(/(?:longitude|long|lon|lng)\s*[:=]?\s*([+-]?\d{1,3}\.\d{3,12})/i);
+      if (!m) m = text.match(/\b(8[0-9]\.\d{4,12})\b/);
       if (m) {
         const v = parseFloat(m[1]);
-        if (v >= 80 && v <= 90) {
-          result.longitude = v.toFixed(6).replace(/\.?0+$/, "");
-        }
+        if (v >= 80 && v <= 90) result.longitude = String(v);
       }
 
-      m = text.match(/(?:Date|DATE)\s*[:=]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})/i);
+      // ---- Date only (strip time) ----
+      // Helper: return only the date part
+      function onlyDate(s) {
+        if (!s) return null;
+        // Take everything before a time pattern (space + digits:digits)
+        return s.replace(/\s+\d{1,2}:\d{2}(?::\d{2})?.*$/, "").trim();
+      }
+
+      // 1) Labeled Date/Time
+      m = text.match(/(?:date|time|datetime)\s*[:=]?\s*([0-9]{1,4}[\/\-\.][0-9]{1,2}[\/\-\.][0-9]{1,4})/i);
       if (m) {
-        result.date = m[1];
-      } else {
-        m = text.match(/\b(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{4})\b/);
+        result.date = onlyDate(m[1]);
+      }
+
+      // 2) yyyy-mm-dd or yyyy/mm/dd (with optional time after)
+      if (!result.date) {
+        m = text.match(/\b(20[0-9]{2}[\/\-\.][0-9]{1,2}[\/\-\.][0-9]{1,2})\b/);
         if (m) result.date = m[1];
       }
+
+      // 3) dd-mm-yyyy or dd/mm/yyyy
+      if (!result.date) {
+        m = text.match(/\b([0-9]{1,2}[\/\-\.][0-9]{1,2}[\/\-\.]20[0-9]{2})\b/);
+        if (m) result.date = m[1];
+      }
+
+      // 4) dd-mm-yy or mm-dd-yy (2-digit year)
+      if (!result.date) {
+        m = text.match(/\b([0-9]{1,2}[\/\-\.][0-9]{1,2}[\/\-\.][0-9]{2})\b/);
+        if (m) result.date = m[1];
+      }
+
+      // 5) Compact yyyymmdd inside codes like OFC-20260904-...
+      if (!result.date) {
+        m = text.match(/\b(20[0-9]{2})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])\b/);
+        if (m) result.date = m[1] + "-" + m[2] + "-" + m[3];
+      }
+
       return result;
     }
 
-    function hasCore(parsed) {
-      return parsed.latitude && parsed.longitude && parsed.date;
+    function hasCore(p) { return !!(p.latitude && p.longitude && p.date); }
+    function scoreParsed(p) { return [p.latitude, p.longitude, p.date].filter(Boolean).length; }
+
+    // Grayscale + contrast stretch
+    function preprocessGray(src) {
+      const c = document.createElement("canvas");
+      c.width = src.width; c.height = src.height;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(src, 0, 0);
+      const img = ctx.getImageData(0, 0, c.width, c.height);
+      const d = img.data;
+      let min = 255, max = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+        if (g < min) min = g;
+        if (g > max) max = g;
+      }
+      const range = max - min || 1;
+      for (let i = 0; i < d.length; i += 4) {
+        let v = ((0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2] - min) / range) * 255;
+        v = Math.min(255, Math.max(0, (v - 128) * 1.4 + 128));
+        d[i] = d[i+1] = d[i+2] = v;
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
     }
 
-    const CORNERS = ["bottom-right", "bottom-left", "top-right", "top-left"];
+    // Isolate RED text → white on black (critical for NoteCam red stamps)
+    function preprocessRed(src) {
+      const c = document.createElement("canvas");
+      c.width = src.width; c.height = src.height;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(src, 0, 0);
+      const img = ctx.getImageData(0, 0, c.width, c.height);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i+1], b = d[i+2];
+        // Red pixel: R significantly higher than G and B
+        const isRed = r > 100 && r > g + 40 && r > b + 40;
+        const v = isRed ? 255 : 0;
+        d[i] = d[i+1] = d[i+2] = v;
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
+    }
 
-    function getCornerCrop(img, corner, maxDim = 850) {
+    function getCrop(img, region) {
       const w = img.width, h = img.height;
-      const cw = Math.floor(w * 0.55);
-      const ch = Math.floor(h * 0.42);
-      let sx = 0, sy = 0;
-      if (corner === "bottom-right") { sx = w - cw; sy = h - ch; }
-      else if (corner === "bottom-left") { sx = 0; sy = h - ch; }
-      else if (corner === "top-right") { sx = w - cw; sy = 0; }
+      let sx = 0, sy = 0, cw = w, ch = h;
 
+      if (region === "bottom-left") {
+        cw = Math.floor(w * 0.70); ch = Math.floor(h * 0.48);
+        sx = 0; sy = h - ch;
+      } else if (region === "bottom") {
+        cw = w; ch = Math.floor(h * 0.45);
+        sx = 0; sy = h - ch;
+      } else if (region === "left") {
+        cw = Math.floor(w * 0.45); ch = h;
+        sx = 0; sy = 0;
+      } else if (region === "bottom-right") {
+        cw = Math.floor(w * 0.70); ch = Math.floor(h * 0.48);
+        sx = w - cw; sy = h - ch;
+      }
+
+      // Upscale for better OCR on small text
+      const scale = Math.min(1.8, Math.max(1.0, 900 / Math.max(cw, ch)));
       const canvas = document.createElement("canvas");
-      const scale = Math.min(1, maxDim / Math.max(cw, ch));
-      canvas.width = Math.max(1, Math.floor(cw * scale));
+      canvas.width  = Math.max(1, Math.floor(cw * scale));
       canvas.height = Math.max(1, Math.floor(ch * scale));
       const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
       return canvas;
     }
 
-    async function processOne(file, routeName) {
+    function rotate90(src, clockwise) {
+      const c = document.createElement("canvas");
+      c.width = src.height; c.height = src.width;
+      const ctx = c.getContext("2d");
+      if (clockwise) {
+        ctx.translate(c.width, 0);
+        ctx.rotate(Math.PI / 2);
+      } else {
+        ctx.translate(0, c.height);
+        ctx.rotate(-Math.PI / 2);
+      }
+      ctx.drawImage(src, 0, 0);
+      return c;
+    }
+
+    function rotate180(src) {
+      const c = document.createElement("canvas");
+      c.width = src.width; c.height = src.height;
+      const ctx = c.getContext("2d");
+      ctx.translate(c.width, c.height);
+      ctx.rotate(Math.PI);
+      ctx.drawImage(src, 0, 0);
+      return c;
+    }
+
+    async function ocrParse(canvas, wkr) {
+      wkr = wkr || worker;
+      let best = { latitude: null, longitude: null, date: null };
+      let bestScore = 0;
+
+      // 1) Original (fast path)
+      let { data: { text } } = await wkr.recognize(canvas);
+      let parsed = parseText(text);
+      if (scoreParsed(parsed) > bestScore) { best = parsed; bestScore = scoreParsed(parsed); }
+      if (hasCore(best)) return best;
+
+      // 2) Red-channel (red stamps)
+      ({ data: { text } } = await wkr.recognize(preprocessRed(canvas)));
+      parsed = parseText(text);
+      if (scoreParsed(parsed) > bestScore) { best = parsed; bestScore = scoreParsed(parsed); }
+      if (hasCore(best)) return best;
+
+      // 3) Grayscale contrast
+      ({ data: { text } } = await wkr.recognize(preprocessGray(canvas)));
+      parsed = parseText(text);
+      if (scoreParsed(parsed) > bestScore) { best = parsed; bestScore = scoreParsed(parsed); }
+
+      return best;
+    }
+
+    async function processOne(file, routeName, wkr) {
+      wkr = wkr || worker;
       const start = performance.now();
       const row = {
         route_name: routeName,
@@ -451,24 +599,84 @@
         let best = { latitude: null, longitude: null, date: null };
         let bestScore = 0;
 
-        for (const corner of CORNERS) {
-          const crop = getCornerCrop(img, corner);
-          const { data: { text } } = await worker.recognize(crop);
-          const parsed = parseText(text);
-          const score = [parsed.latitude, parsed.longitude, parsed.date].filter(Boolean).length;
-          if (score > bestScore) {
-            best = parsed;
-            bestScore = score;
+        // Priority regions + rotations (0°, 90°, 180°)
+        // Upside-down photos need 180° so stamp becomes readable
+        const steps = [
+          { region: "bottom-left",  try90: false, try180: true },
+          { region: "bottom",       try90: false, try180: true },
+          { region: "bottom-right", try90: false, try180: true },
+          { region: "left",         try90: true,  try180: true },
+        ];
+
+        for (const step of steps) {
+          const crop = getCrop(img, step.region);
+
+          // 0°
+          let parsed = await ocrParse(crop, wkr);
+          let sc = scoreParsed(parsed);
+          if (sc > bestScore) { best = parsed; bestScore = sc; }
+          if (hasCore(best)) break;
+
+          // 180° (upside-down photos)
+          if (step.try180) {
+            parsed = await ocrParse(rotate180(crop), wkr);
+            sc = scoreParsed(parsed);
+            if (sc > bestScore) { best = parsed; bestScore = sc; }
+            if (hasCore(best)) break;
           }
-          if (hasCore(parsed)) {
-            best = parsed;
-            break;
+
+          // 90° cw / ccw (vertical stamps)
+          if (step.try90) {
+            for (const cw of [true, false]) {
+              parsed = await ocrParse(rotate90(crop, cw), wkr);
+              sc = scoreParsed(parsed);
+              if (sc > bestScore) { best = parsed; bestScore = sc; }
+              if (hasCore(best)) break;
+            }
+          }
+          if (hasCore(best)) break;
+        }
+
+        // Extra: if still missing, try top regions at 180°
+        // (upside-down image puts the stamp at the visual top)
+        if (!hasCore(best)) {
+          for (const region of ["bottom-left", "bottom", "bottom-right"]) {
+            // On a 180°-rotated photo the stamp sits at the opposite corner.
+            // getCrop("bottom-*") on original = top of the upside-down view,
+            // so rotate180 of that crop is correct. Already tried above.
+            // Also try a top strip equivalent by flipping the whole logic:
+            const w = img.width, h = img.height;
+            let sx, sy, cw, ch;
+            if (region === "bottom-left") {
+              // This is top-right of an upside-down image
+              cw = Math.floor(w * 0.70); ch = Math.floor(h * 0.48);
+              sx = w - cw; sy = 0;
+            } else if (region === "bottom-right") {
+              cw = Math.floor(w * 0.70); ch = Math.floor(h * 0.48);
+              sx = 0; sy = 0;
+            } else {
+              cw = w; ch = Math.floor(h * 0.45);
+              sx = 0; sy = 0;
+            }
+            const scale = Math.min(1.8, Math.max(1.0, 900 / Math.max(cw, ch)));
+            const canvas = document.createElement("canvas");
+            canvas.width  = Math.max(1, Math.floor(cw * scale));
+            canvas.height = Math.max(1, Math.floor(ch * scale));
+            const ctx = canvas.getContext("2d");
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(img, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
+
+            let parsed = await ocrParse(rotate180(canvas), wkr);
+            let sc = scoreParsed(parsed);
+            if (sc > bestScore) { best = parsed; bestScore = sc; }
+            if (hasCore(best)) break;
           }
         }
 
-        row.latitude = best.latitude;
+        row.latitude  = best.latitude;
         row.longitude = best.longitude;
-        row.date = best.date;
+        row.date      = best.date;
 
         if (hasCore(best)) row.status = "Success";
         else if (best.latitude || best.longitude || best.date) row.status = "Partial";
@@ -484,41 +692,76 @@
 
     btnStart.addEventListener("click", async () => {
       if (!selectedFiles.length || processing) return;
+
       const routeName = routeInput.value.trim() || "Unnamed Route";
+
       processing = true;
       btnStart.disabled = true;
       btnExport.disabled = true;
+      btnCopy.disabled = true;
 
+      // Worker pool for parallel OCR (~3x faster)
+      const POOL = 3;
+      progressText.textContent = "Loading OCR engines...";
       if (!worker) {
-        progressText.textContent = "Loading OCR engine (first time)...";
         worker = await Tesseract.createWorker("eng");
+        await worker.setParameters({
+          tessedit_pageseg_mode: "6",
+          preserve_interword_spaces: "1"
+        });
+      }
+      const pool = [worker];
+      for (let i = 1; i < POOL; i++) {
+        const w = await Tesseract.createWorker("eng");
+        await w.setParameters({
+          tessedit_pageseg_mode: "6",
+          preserve_interword_spaces: "1"
+        });
+        pool.push(w);
       }
 
       const queue = selectedFiles.slice();
       selectedFiles = [];
       const total = queue.length;
+      const batch = new Array(total);
       let done = 0;
+      let qi = 0;
       const t0 = performance.now();
       setProgress(0, total, 0);
 
-      for (const file of queue) {
-        const row = await processOne(file, routeName);
-        results.push(row);
-        save();
-        renderTable();
-        done++;
-        setProgress(done, total, performance.now() - t0);
+      async function runNext(wkr) {
+        while (true) {
+          const idx = qi++;
+          if (idx >= total) break;
+          const row = await processOne(queue[idx], routeName, wkr);
+          batch[idx] = row;
+          // Show progressive results in order of completion
+          results.push(row);
+          save();
+          renderTable();
+          done++;
+          setProgress(done, total, performance.now() - t0);
+        }
+      }
+
+      await Promise.all(pool.map(w => runNext(w)));
+
+      // Terminate extra workers (keep primary)
+      for (let i = 1; i < pool.length; i++) {
+        try { await pool[i].terminate(); } catch (_) {}
       }
 
       processing = false;
       btnStart.disabled = selectedFiles.length === 0;
       btnExport.disabled = results.length === 0;
-      timeText.textContent = `Done in ${((performance.now() - t0)/1000).toFixed(1)}s`;
+      btnCopy.disabled = results.length === 0;
+      timeText.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
     });
 
     btnClear.addEventListener("click", () => {
       if (!confirm("Clear all saved results?")) return;
       results = [];
+      // Revoke object URLs
       Object.values(imageUrls).forEach(u => URL.revokeObjectURL(u));
       Object.keys(imageUrls).forEach(k => delete imageUrls[k]);
       save();
@@ -546,6 +789,37 @@
       XLSX.writeFile(wb, `note_cam_${(routeInput.value.trim() || "export").replace(/\s+/g,"_")}_${new Date().toISOString().slice(0,10)}.xlsx`);
     });
 
+    
+    btnCopy.addEventListener("click", async () => {
+      if (!results.length) return;
+      // Tab-separated so Excel pastes into columns: Route Name, Filename, Latitude, Longitude, Date
+      const header = ["Route Name", "Filename", "Latitude", "Longitude", "Date"].join("\t");
+      const rows = results.map(r =>
+        [r.route_name || "", r.filename || "", r.latitude || "", r.longitude || "", r.date || ""].join("\t")
+      );
+      const text = [header, ...rows].join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        const prev = btnCopy.textContent;
+        btnCopy.textContent = "Copied!";
+        setTimeout(() => { btnCopy.textContent = prev; }, 1200);
+      } catch (err) {
+        // Fallback for older browsers
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        const prev = btnCopy.textContent;
+        btnCopy.textContent = "Copied!";
+        setTimeout(() => { btnCopy.textContent = prev; }, 1200);
+      }
+    });
+
+// ---- Preview & Save handlers (event delegation) ----
     resultsBody.addEventListener("click", e => {
       const previewBtn = e.target.closest("[data-preview]");
       if (previewBtn) {
@@ -576,6 +850,7 @@
         r.date = (dateInput?.value || "").trim() || null;
         r.status = computeStatus(r.latitude, r.longitude, r.date);
         save();
+        // Update status cell in place
         const statusTd = resultsBody.querySelector(`[data-status-idx="${idx}"]`);
         if (statusTd) {
           statusTd.textContent = r.status;
